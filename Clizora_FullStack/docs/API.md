@@ -1,16 +1,17 @@
 # Clizora API reference
 
-All API routes are served from the same origin under `/api`. JSON request and response bodies are used. Authenticated routes use an HTTP-only `clizora_token` cookie.
+All routes are served from the same origin under `/api`. Requests and responses use JSON. Authenticated routes use HTTP-only access and refresh cookies issued from Supabase Auth sessions. The browser does not call Supabase directly.
 
 ## Authentication
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | `/api/auth/register` | Create pending registration and send OTP |
-| POST | `/api/auth/verify-otp` | Verify OTP, create account and sign in |
-| POST | `/api/auth/login` | Sign in |
-| POST | `/api/auth/logout` | Clear session cookie |
-| GET | `/api/auth/me` | Return current authenticated user |
+| POST | `/api/auth/register` | Register through Supabase Auth and send a verification code |
+| POST | `/api/auth/verify-otp` | Verify the Supabase email code, create a session and sign in |
+| POST | `/api/auth/resend-verification` | Resend a signup verification code |
+| POST | `/api/auth/login` | Sign in with email and password |
+| POST | `/api/auth/logout` | Clear the session cookies |
+| GET | `/api/auth/me` | Return the current authenticated user |
 | GET | `/api/dashboard` | Return role-specific dashboard data |
 
 Example registration body:
@@ -26,17 +27,19 @@ Example registration body:
 }
 ```
 
+Verification body: `{ "email": "creator@example.com", "code": "123456" }`.
+
 ## Campaigns
 
 | Method | Endpoint | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/campaigns` | All | List campaigns visible to current role |
-| POST | `/api/campaigns` | Creator | Create campaign and reserve wallet budget |
-| PATCH | `/api/campaigns/:id/status` | Owner / admin | Pause, resume or end campaign |
+| GET | `/api/campaigns` | All | List campaigns visible to the current role |
+| POST | `/api/campaigns` | Creator | Create a campaign and reserve wallet budget |
+| PATCH | `/api/campaigns/:id/status` | Owner / admin | Pause, resume or end a campaign |
 
 Campaign create body: `title`, `sourceUrl`, `brief`, `rate`, `budget`.
 
-Status body: `{ "status": "paused" }`, `{ "status": "active" }` or `{ "status": "ended" }`. Ending refunds the unused budget to the creator.
+Status body: `{ "status": "paused" }`, `{ "status": "active" }` or `{ "status": "ended" }`. Ending refunds unused budget to the creator.
 
 ## Submissions
 
@@ -77,4 +80,4 @@ Test view body: `{ "views": 6000 }`.
 
 ## Health check
 
-`GET /api/health` returns a small health response. It does not guarantee that external payment, email or social-platform integrations are available.
+`GET /api/health` returns a small API process status response. It does not guarantee that Supabase Auth, payment, email or social-platform integrations are available.

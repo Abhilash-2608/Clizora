@@ -1,12 +1,8 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
-const crypto = require('node:crypto');
-const { db, id } = require('../db');
-const { signIn, COOKIE_NAME, cookieOptions, publicUser } = require('../middleware/auth');
-const { sendOtpEmail } = require('../services/email');
+const { createAuthClient, supabase, unwrap } = require('../supabase');
+const { clearAuthCookies, signIn, publicUser } = require('../middleware/auth');
 
 const router = express.Router();
-const hashCode = (code) => crypto.createHash('sha256').update(`${process.env.JWT_SECRET}:${code}`).digest('hex');
 const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 const validProfile = (value) => {
   try {
@@ -21,68 +17,89 @@ router.post('/register', async (req, res, next) => {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const cleanName = String(name || '').trim();
     const numericAge = Number(age);
+    const cleanHandle = String(handle || '').trim();
     if (!['creator', 'clipper'].includes(role)) return res.status(400).json({ error: 'Choose creator or clipper as your account type.' });
     if (cleanName.length < 2 || cleanName.length > 80) return res.status(400).json({ error: 'Enter a name between 2 and 80 characters.' });
     if (!validEmail(normalizedEmail)) return res.status(400).json({ error: 'Enter a valid email address.' });
     if (!Number.isInteger(numericAge) || numericAge < 13 || numericAge > 100) return res.status(400).json({ error: 'Enter a valid age.' });
-    if (!validProfile(String(handle || '').trim())) return res.status(400).json({ error: 'Enter a YouTube, Instagram, or TikTok profile URL.' });
+    if (!validProfile(cleanHandle)) return res.status(400).json({ error: 'Enter a YouTube, Instagram, or TikTok profile URL.' });
     if (String(password || '').length < 8) return res.status(400).json({ error: 'Password must contain at least 8 characters.' });
-    if (db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail)) return res.status(409).json({ error: 'That email is already registered.' });
 
-    const code = String(crypto.randomInt(100000, 1000000));
-    const now = Date.now();
-    const payload = { role, name: cleanName, email: normalizedEmail, age: numericAge, handle: String(handle).trim(), passwordHash: await bcrypt.hash(password, 12) };
-    db.prepare('DELETE FROM otp_codes WHERE email = ?').run(normalizedEmail);
-    db.prepare(`INSERT INTO otp_codes (id,email,payload_json,code_hash,expires_at,attempts,created_at)
-      VALUES (?,?,?,?,?,0,?)`).run(id(), normalizedEmail, JSON.stringify(payload), hashCode(code), now + 5 * 60 * 1000, now);
-
-    const delivery = await sendOtpEmail(normalizedEmail, code);
-    res.json({ message: 'Verification code sent. It expires in 5 minutes.', developmentCode: delivery.development ? code : undefined });
+    const { error } = await createAuthClient().auth.signUp({
+      email: normalizedEmail,
+      password,
+      options: {
+        data: { role, name: cleanName, age: numericAge, handle: cleanHandle }
+      }
+    });
+    if (error) {
+      if (error.code === 'user_already_exists') {
+        return res.status(409).json({ error: 'That email is already registered.' });
+      }
+      if ([400, 422].includes(error.status)) return res.status(400).json({ error: 'Unable to create the account. Check your details and try again.' });
+      if (error.status === 429) return res.status(429).json({ error: 'Too many registration attempts. Please wait before trying again.' });
+      return next(error);
+    }
+    res.json({ message: 'Verification code sent. It expires according to your Supabase Auth settings.' });
   } catch (error) { next(error); }
 });
 
-router.post('/verify-otp', (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const code = String(req.body?.code || '').trim();
-  const pending = db.prepare('SELECT * FROM otp_codes WHERE email = ? ORDER BY created_at DESC LIMIT 1').get(email);
-  if (!pending) return res.status(400).json({ error: 'No pending verification was found. Please sign up again.' });
-  if (Date.now() > pending.expires_at) {
-    db.prepare('DELETE FROM otp_codes WHERE id = ?').run(pending.id);
-    return res.status(400).json({ error: 'That code has expired. Please sign up again.' });
-  }
-  if (pending.attempts >= 5) {
-    db.prepare('DELETE FROM otp_codes WHERE id = ?').run(pending.id);
-    return res.status(429).json({ error: 'Too many incorrect attempts. Please sign up again.' });
-  }
-  if (hashCode(code) !== pending.code_hash) {
-    db.prepare('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?').run(pending.id);
-    return res.status(400).json({ error: 'Incorrect verification code.' });
-  }
-
-  const p = JSON.parse(pending.payload_json);
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) return res.status(409).json({ error: 'That email is already registered.' });
-  const userId = id();
-  db.prepare(`INSERT INTO users (id,role,name,email,age,handle,password_hash,wallet_cents,verified,created_at)
-    VALUES (?,?,?,?,?,?,?,0,1,?)`).run(userId, p.role, p.name, p.email, p.age, p.handle, p.passwordHash, Date.now());
-  db.prepare('DELETE FROM otp_codes WHERE email = ?').run(email);
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  signIn(res, user);
-  res.status(201).json({ user: publicUser(user) });
+router.post('/verify-otp', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    if (!validEmail(email) || !code) return res.status(400).json({ error: 'Enter the email address and verification code.' });
+    const { data, error } = await createAuthClient().auth.verifyOtp({
+      email,
+      token: code,
+      type: 'email'
+    });
+    if (error && [400, 401, 403].includes(error.status)) {
+      return res.status(400).json({ error: 'The verification code is invalid or expired. Please request a new one.' });
+    }
+    if (error?.status === 429) return res.status(429).json({ error: 'Too many verification attempts. Please wait before trying again.' });
+    if (error) return next(error);
+    if (!data.session || !data.user) return res.status(400).json({ error: 'Email verification did not create a session. Please try logging in.' });
+    const profile = unwrap(await supabase.from('profiles').select('*').eq('id', data.user.id).single());
+    if (profile.banned) return res.status(403).json({ error: 'This account is suspended.' });
+    signIn(res, data.session);
+    res.status(201).json({ user: publicUser(profile) });
+  } catch (error) { next(error); }
 });
 
-router.post('/login', async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' });
-  if (!user.verified) return res.status(403).json({ error: 'Please verify your email before logging in.' });
-  if (user.banned) return res.status(403).json({ error: 'This account is suspended.' });
-  signIn(res, user);
-  res.json({ user: publicUser(user) });
+router.post('/login', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const { data, error } = await createAuthClient().auth.signInWithPassword({ email, password });
+    if (error && [400, 401, 403].includes(error.status)) {
+      return res.status(401).json({ error: 'Email or password is incorrect, or your email is not verified.' });
+    }
+    if (error?.status === 429) return res.status(429).json({ error: 'Too many login attempts. Please wait before trying again.' });
+    if (error) return next(error);
+    const profile = unwrap(await supabase.from('profiles').select('*').eq('id', data.user.id).single());
+    if (profile.banned) return res.status(403).json({ error: 'This account is suspended.' });
+    signIn(res, data.session);
+    res.json({ user: publicUser(profile) });
+  } catch (error) { next(error); }
+});
+
+router.post('/resend-verification', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!validEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+    const { error } = await createAuthClient().auth.resend({ email, type: 'signup' });
+    if (error?.status === 429) return res.status(429).json({ error: 'Too many resend attempts. Please wait before trying again.' });
+    if (error && [400, 401, 403, 422].includes(error.status)) {
+      return res.status(400).json({ error: 'Unable to resend a verification code for that email.' });
+    }
+    if (error) return next(error);
+    res.json({ message: 'A new verification code has been sent if this email is awaiting verification.' });
+  } catch (error) { next(error); }
 });
 
 router.post('/logout', (_req, res) => {
-  res.clearCookie(COOKIE_NAME, { ...cookieOptions(), maxAge: undefined });
+  clearAuthCookies(res);
   res.json({ message: 'Logged out.' });
 });
 

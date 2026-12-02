@@ -1,54 +1,47 @@
 # Development and production notes
 
+## Database and authentication
+
+Supabase Auth stores credentials and issues access/refresh tokens. The Express server stores those tokens in HTTP-only cookies, validates them through Supabase Auth and reads profile roles from Postgres. All API database operations use the server-only service-role key; do not put that key in browser code or a `VITE_`/`NEXT_PUBLIC_` variable.
+
+Apply the SQL migration before starting the API. It creates profiles, campaigns, submissions and transactions; enables row-level security; and defines database functions for wallet and escrow operations that must commit atomically. The profile trigger prevents public metadata from granting the admin role. Only the bootstrap flow should promote an admin.
+
+Enable Supabase email sign-ups and confirmations. The email confirmation template must send the one-time token (`{{ .Token }}`), not only a magic link, because the UI accepts an OTP code. Configure token expiry and email rate limits in Supabase Auth.
+
+For the first admin, privately set `BOOTSTRAP_ADMIN_EMAIL` and a password of at least 16 characters, then start the server. It creates a confirmed Auth user if needed and promotes the associated profile to admin. Remove the password after startup; do not use a public admin sign-up or commit the secret.
+
 ## Main application flow
 
-1. A creator signs up, verifies an email address and signs in.
-2. The creator adds demo funds to the wallet. A live product must replace this with a real payment checkout and verified payment webhook.
-3. The creator launches a campaign. The budget is reserved from the creator wallet in the same database transaction that creates the campaign.
-4. A clipper browses active campaigns, publishes a short clip on a social platform, and submits the public clip URL.
-5. The creator approves or rejects the submission. When approved, the current view count becomes the starting baseline. Earlier views are not paid by this implementation.
-6. A verified count increase can generate a payout at each full 1,000 eligible-view milestone. The payout engine caps all earnings at the campaign's unspent escrow balance.
-7. The clipper requests a payout. An admin marks it paid after an external/manual transfer, or rejects the request and returns the amount to the clipper wallet.
-
-## Database
-
-SQLite is used for the local prototype. The schema is created automatically by `src/db.js`.
-
-Money is stored as integer cents to avoid floating-point errors. API responses convert cents to decimal amounts. For a multi-instance production deployment, use a managed relational database and migrations rather than SQLite file storage.
+1. A creator or clipper registers and verifies their email using Supabase Auth.
+2. The creator adds demo funds in development. A live product must replace this with a real payment checkout and verified payment webhook.
+3. The creator launches a campaign. A Postgres function reserves the wallet budget and records escrow in one transaction.
+4. A clipper browses active campaigns, publishes a short clip on a social platform, and submits its URL.
+5. The creator approves or rejects the submission. On approval, current views become the starting baseline.
+6. A verified count increase can generate a payout at each full 1,000 eligible-view milestone. A database function caps earnings at remaining campaign escrow and updates the ledger atomically.
+7. The clipper requests payout. An admin marks it paid after an external/manual transfer, or rejects it and returns the amount to the clipper wallet.
 
 ## Social platform analytics
 
-The app accepts YouTube, Instagram and TikTok URLs as inputs, but accepting a URL is not the same as having permission to read its analytics. Each platform has its own API, app review, account eligibility, OAuth scopes and content ownership rules. Implement and test one provider at a time in `src/services/videoPlatforms.js`.
+The app accepts YouTube, Instagram and TikTok URLs, but accepting a URL does not grant access to its analytics. Each platform has its own API, app review, account eligibility, OAuth scopes and content ownership rules. Implement and test one provider at a time in `src/services/videoPlatforms.js`.
 
-Recommended provider adapter contract:
+Provider adapters should validate and normalize URLs, confirm authorized account/token access, retrieve views from the official API, and store the last successful count and fetch time for audit/debugging. Reject stale, missing or unauthorized data; do not substitute random or guessed counts. Call the shared payout engine after a verified view-count update.
 
-- Validate the submitted public URL and normalize its platform/content identifier.
-- Confirm that the connected account and token are authorized to access the analytics.
-- Request a view count from the official platform API.
-- Store the last successful count and fetch timestamp for audit/debugging.
-- Reject stale, missing or unauthorized data; do not substitute a random or guessed number.
-- Call `applyEarnings(submissionId)` after a verified count update.
-
-The current app intentionally exposes only a development-only manual test-count endpoint to exercise the payout logic.
+The development-only admin test-count endpoint exercises the same payout engine and is disabled in production.
 
 ## Payments
 
-A production payment flow needs a provider-specific checkout session, server-side signature/webhook verification, idempotency keys, payment status reconciliation and refund handling. Never trust a client-side success message as proof that money was received. Keep provider secrets on the backend, not in `public/app.js`.
+A production payment flow needs provider-specific checkout, server-side signature/webhook verification, idempotency keys, payment reconciliation and refund handling. Never trust a client-side success message as proof money was received. Keep provider secrets on the backend.
 
-The current demo deposit endpoint is disabled when `NODE_ENV=production`. Payout approval only changes the internal ledger state; an actual transfer must be performed and reconciled through a payment provider or a controlled payout process.
-
-## Email
-
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` and `SMTP_FROM`. Without SMTP, development OTPs are printed to the server console. Production registration will return an error when email is not configured.
+Demo deposits are simulated and disabled in production. Payout approval only changes the internal ledger state; an actual transfer must be performed and reconciled through a payment provider or controlled payout process.
 
 ## Production checklist
 
-- Set `NODE_ENV=production`, `SEED_DEMO=false` and a long, random `JWT_SECRET`. Never deploy with demo seed accounts enabled. For the first admin, set `BOOTSTRAP_ADMIN_EMAIL` and a private password of at least 16 characters before the first boot, then remove the password variable.
-- Terminate TLS/HTTPS at a trusted hosting platform or reverse proxy.
-- Configure SMTP and test delivery, bounce handling and OTP rate limits.
-- Integrate a real payment provider and signed webhooks; remove demo account credentials.
-- Implement the official APIs/OAuth flows for social platforms you intend to support.
-- Replace local SQLite with managed database storage, backups and schema migrations.
-- Add audit logs, request monitoring, alerting, database restore testing and operational support.
-- Review privacy, content rights, creator/clipper agreements, moderation, age eligibility, tax and payout rules with qualified professionals for the markets where the service will operate.
+- Set `NODE_ENV=production` and keep Supabase keys, bootstrap credentials and payment-provider secrets in the hosting platform's secret manager.
+- Never expose `SUPABASE_SERVICE_ROLE_KEY` to clients. Use HTTPS and secure cookies.
+- Remove `BOOTSTRAP_ADMIN_PASSWORD` after first startup and disable public admin provisioning.
+- Configure and test Supabase Auth email delivery, confirmation templates, token expiry and rate limits.
+- Integrate a real payment provider and signed webhooks; keep demo deposits disabled.
+- Implement official APIs/OAuth adapters for social platforms you intend to support.
+- Configure database backups, migrations, monitoring, restore testing and audit logging.
+- Review privacy, content rights, creator/clipper agreements, moderation, age and payout eligibility, tax and payout rules with qualified professionals for the operating markets.
 - Add automated integration tests and security testing before handling real accounts or funds.

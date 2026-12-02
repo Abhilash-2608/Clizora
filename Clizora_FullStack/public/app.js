@@ -89,13 +89,13 @@ function authScreen() {
   const verifying = Boolean(state.pendingEmail);
   const content = verifying ? `
     <h2>Verify your email</h2>
-    <p class="muted">Enter the 6-digit code sent to <strong>${esc(state.pendingEmail)}</strong>.</p>
+    <p class="muted">Enter the verification code sent to <strong>${esc(state.pendingEmail)}</strong> by Supabase Auth.</p>
     ${state.devCode ? `<div class="demo-box"><strong>Development preview code</strong>Your email service is not connected, so use <b>${esc(state.devCode)}</b>. In production, this code is sent by email.</div>` : ''}
     <form data-form="verify-otp">
       <div class="field"><label for="otp-code">Verification code</label><input id="otp-code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code" required></div>
       <button class="button full" type="submit">Verify and create account</button>
     </form>
-    <p class="auth-note" style="text-align:center;margin-top:15px">Code expires in 5 minutes. <button class="text-button" data-action="cancel-otp">Start again</button></p>
+    <p class="auth-note" style="text-align:center;margin-top:15px">Code expiry is set in Supabase Auth. <button class="text-button" data-action="cancel-otp">Start again</button></p>
   ` : signingUp ? `
     <h2>Create your account</h2>
     <p class="muted">Join Clizora as a creator or a clipper.</p>
@@ -141,14 +141,7 @@ function authScreen() {
           ${verifying ? content : `
             <div class="auth-switch"><button class="${!signingUp?'active':''}" data-action="auth-mode" data-mode="login">Log in</button><button class="${signingUp?'active':''}" data-action="auth-mode" data-mode="signup">Sign up</button></div>
             ${content}
-            <div class="demo-box">
-              <strong>Try the demo accounts</strong>
-              <div class="demo-links">
-                <button data-action="demo-login" data-email="demo.creator@gmail.com" data-password="demo1234">Creator demo</button>
-                <button data-action="demo-login" data-email="demo.clipper@gmail.com" data-password="demo1234">Clipper demo</button>
-                <button data-action="demo-login" data-email="admin@clizora.app" data-password="admin123">Admin demo</button>
-              </div>
-            </div>
+            <div class="demo-box"><strong>Supabase-backed account</strong>Create an account above or sign in with a user provisioned in your Supabase project.</div>
           `}
         </div>
       </section>
@@ -324,10 +317,6 @@ document.addEventListener('click', (event) => {
   if (action === 'cancel-otp') { state.pendingEmail=''; state.devCode=''; state.authMode='signup'; render(); }
   if (action === 'navigate') { state.page = button.dataset.page; render(); }
   if (action === 'logout') perform(async()=>{ await api('/auth/logout',{method:'POST'}); state.user=null; state.dashboard=null; state.wallet=null; state.admin=null; state.page='home'; state.authMode='login'; render(); });
-  if (action === 'demo-login') perform(async()=>{
-    const result = await api('/auth/login',{method:'POST',body:JSON.stringify({email:button.dataset.email,password:button.dataset.password})});
-    state.user = result.user; state.page='home'; await refresh();
-  });
   if (action === 'campaign-status') perform(async()=>{ await api(`/campaigns/${encodeURIComponent(button.dataset.id)}/status`,{method:'PATCH',body:JSON.stringify({status:button.dataset.status})}); await refresh(); toast('Campaign updated.'); });
   if (action === 'ban-user') perform(async()=>{ await api(`/admin/users/${encodeURIComponent(button.dataset.id)}/ban`,{method:'PATCH'}); await refresh(); toast('User status updated.'); });
   if (action === 'payout-decision') perform(async()=>{ await api(`/admin/payouts/${encodeURIComponent(button.dataset.id)}`,{method:'PATCH',body:JSON.stringify({action:button.dataset.decision})}); await refresh(); toast('Payout updated.'); });
