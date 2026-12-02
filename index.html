@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CLIZORA — Creator-to-Clipper Marketplace</title>
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body class="studio-grid">
+    <!-- NAVBAR -->
+    <header class="navbar">
+      <div class="container navbar-inner">
+        <a href="#overview" class="brand" data-route="overview">
+          <div class="brand-mark">✂</div>
+          <div class="brand-text">
+            <strong>CLIZORA</strong>
+            <span>Creator · Clipper</span>
+          </div>
+        </a>
+
+        <nav class="nav-links" id="nav-links">
+          <button class="nav-btn active" data-route="overview">Overview</button>
+          <button class="nav-btn" data-route="marketplace">Marketplace</button>
+          <button class="nav-btn" data-route="creator">Creator Studio</button>
+          <button class="nav-btn" data-route="clipper">Clipper Hub</button>
+          <button class="nav-btn" data-route="admin">Admin Safety</button>
+          <button class="nav-btn" data-route="auth">Login / Sign Up</button>
+        </nav>
+
+        <div class="nav-controls">
+          <div class="role-switcher" title="Switch Demo Role">
+            <button class="role-pill" data-switch-role="creator">Creator</button>
+            <button class="role-pill" data-switch-role="clipper">Clipper</button>
+            <button class="role-pill" data-switch-role="admin">Admin</button>
+          </div>
+
+          <div style="position: relative">
+            <button class="icon-btn" id="notif-toggle" aria-label="Notifications">
+              🔔
+              <span class="notif-badge" id="notif-count">0</span>
+            </button>
+            <div class="notif-popover" id="notif-popover">
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  border-bottom: 1px solid #e4e4e7;
+                  padding-bottom: 8px;
+                  margin-bottom: 8px;
+                "
+              >
+                <strong style="font-size: 13px">Notifications</strong>
+                <button
+                  id="mark-read-btn"
+                  style="
+                    border: 0;
+                    background: none;
+                    color: #e45714;
+                    font-size: 11px;
+                    font-weight: 700;
+                    cursor: pointer;
+                  "
+                >
+                  Mark all read
+                </button>
+              </div>
+              <div
+                id="notif-list"
+                style="max-height: 260px; overflow-y: auto; display: grid; gap: 8px"
+              ></div>
+            </div>
+          </div>
+
+          <button
+            class="icon-btn"
+            id="reset-demo-btn"
+            title="Reset demo state"
+            aria-label="Reset Demo Data"
+          >
+            ↺
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN APP ROOT -->
+    <main id="app-root"></main>
+
+    <!-- CAMPAIGN BRIEF & SUBMIT CLIP MODAL -->
+    <div class="modal-backdrop" id="campaign-modal">
+      <div class="modal-card" id="campaign-modal-body"></div>
+    </div>
+
+    <!-- CREATE CAMPAIGN MODAL -->
+    <div class="modal-backdrop" id="create-campaign-modal">
+      <div class="modal-card">
+        <div
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #e4e4e7;
+            padding-bottom: 12px;
+            margin-bottom: 16px;
+          "
+        >
+          <h2 style="margin: 0; font-size: 20px; font-weight: 800">
+            Launch New Clipping Campaign
+          </h2>
+          <button
+            class="btn btn-outline btn-sm"
+            id="close-create-campaign"
+            type="button"
+          >
+            Close
+          </button>
+        </div>
+        <form id="create-campaign-form" style="display: grid; gap: 14px">
+          <div>
+            <label class="field-label">Campaign Title</label>
+            <input
+              class="input"
+              name="title"
+              required
+              placeholder="e.g., Founder Podcast Ep. 45 — Viral Clips"
+            />
+          </div>
+          <div class="grid-2" style="gap: 12px">
+            <div>
+              <label class="field-label">Authorized Source Video URL</label>
+              <input
+                class="input"
+                name="sourceVideoUrl"
+                type="url"
+                required
+                placeholder="https://youtube.com/watch?v=..."
+              />
+            </div>
+            <div>
+              <label class="field-label">Source Duration</label>
+              <input class="input" name="sourceDuration" value="45m" />
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Editing Brief &amp; Tone</label>
+            <textarea
+              class="textarea"
+              name="description"
+              rows="2"
+              required
+              placeholder="Describe the moments, hook style, and caption tone..."
+            ></textarea>
+          </div>
+          <div class="grid-3" style="gap: 12px">
+            <div>
+              <label class="field-label">Category</label>
+              <select class="select" name="category">
+                <option>Tech &amp; AI</option>
+                <option>Finance</option>
+                <option>Podcasts</option>
+                <option>Gaming &amp; Dev</option>
+                <option>Education</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Language</label>
+              <select class="select" name="language">
+                <option>English</option>
+                <option>Hinglish</option>
+                <option>Hindi</option>
+                <option>Telugu</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Cover Theme</label>
+              <select class="select" name="image">
+                <option value="images/campaign-podcast.jpg">Podcast Studio</option>
+                <option value="images/campaign-finance.jpg">Creator Desk</option>
+                <option value="images/campaign-devlog.jpg">Dev &amp; Gaming</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-3" style="gap: 12px">
+            <div>
+              <label class="field-label">Rate (₹ / 1,000 views)</label>
+              <input
+                class="input mono"
+                type="number"
+                name="ratePer1kViews"
+                value="120"
+                min="20"
+                required
+              />
+            </div>
+            <div>
+              <label class="field-label">Escrow Budget (₹)</label>
+              <input
+                class="input mono"
+                type="number"
+                name="totalBudget"
+                value="20000"
+                min="1000"
+                step="500"
+                required
+              />
+            </div>
+            <div>
+              <label class="field-label">Deadline</label>
+              <input
+                class="input"
+                type="date"
+                name="deadline"
+                value="2026-12-30"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Requirements (one per line)</label>
+            <textarea class="textarea" name="requirements" rows="3">
+9:16 vertical framing
+Hook within first 2.5 seconds
+Burned-in captions</textarea
+            >
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 10px">
+            <button
+              class="btn btn-primary"
+              type="submit"
+            >
+              Fund &amp; Publish Campaign
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      <div class="container">
+        <div class="grid-3">
+          <div>
+            <strong style="color: #fff; font-size: 17px">CLIZORA</strong>
+            <p style="font-size: 13px; margin-top: 8px">
+              Turn videos into views. Turn editing into earnings. A creator-to-clipper
+              marketplace rewarding verified short-form performance.
+            </p>
+          </div>
+          <div>
+            <div class="stat-label" style="color: #d4d4d8">Quick Navigation</div>
+            <div
+              style="
+                display: grid;
+                gap: 6px;
+                margin-top: 10px;
+                font-size: 13px;
+              "
+            >
+              <a href="#marketplace" data-route="marketplace">Campaign Marketplace</a>
+              <a href="#creator" data-route="creator">Creator Studio</a>
+              <a href="#clipper" data-route="clipper">Clipper Hub &amp; Wallet</a>
+              <a href="#admin" data-route="admin">Admin Safety Console</a>
+            </div>
+          </div>
+          <div>
+            <div class="stat-label" style="color: #d4d4d8">Reward Formula</div>
+            <p class="mono" style="font-size: 12px; color: #ff8b54; margin-top: 10px">
+              Reward = (Eligible views ÷ 1,000) × Rate per 1,000 views
+            </p>
+            <p style="font-size: 12px; margin-top: 8px">
+              Create. Clip. Publish. Earn. · Micro Project Prototype
+            </p>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <div class="toast" id="toast"></div>
+
+    <script src="js/data.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>
