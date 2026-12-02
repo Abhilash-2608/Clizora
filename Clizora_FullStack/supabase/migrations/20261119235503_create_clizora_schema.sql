@@ -1,17 +1,72 @@
-CREATE TABLE public.profiles (
+CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
-  role text NOT NULL DEFAULT 'clipper' CHECK (role IN ('creator', 'clipper', 'admin')),
+  role text NOT NULL DEFAULT 'clipper',
   name text NOT NULL CHECK (char_length(name) BETWEEN 2 AND 80),
-  email text NOT NULL UNIQUE,
+  email text,
   age smallint CHECK (age BETWEEN 13 AND 100),
   handle text NOT NULL DEFAULT '',
-  wallet numeric(12, 2) NOT NULL DEFAULT 0 CHECK (wallet >= 0),
+  wallet numeric(12, 2),
   banned boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE public.campaigns (
+DO $profile_compatibility$
+DECLARE
+  has_wallet_cents boolean;
+BEGIN
+  ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS email text;
+  ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS wallet numeric(12, 2);
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'profiles'
+      AND column_name = 'wallet_cents'
+  ) INTO has_wallet_cents;
+
+  IF has_wallet_cents THEN
+    EXECUTE 'UPDATE public.profiles SET wallet = wallet_cents::numeric / 100 WHERE wallet IS NULL';
+    EXECUTE 'ALTER TABLE public.profiles DROP COLUMN wallet_cents';
+  END IF;
+
+  UPDATE public.profiles p
+  SET email = lower(btrim(u.email))
+  FROM auth.users u
+  WHERE u.id = p.id
+    AND (p.email IS NULL OR btrim(p.email) = '');
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE email IS NULL OR btrim(email) = ''
+  ) THEN
+    RAISE EXCEPTION 'Cannot migrate profiles without a matching Auth email address';
+  END IF;
+
+  UPDATE public.profiles SET email = lower(btrim(email));
+  UPDATE public.profiles SET wallet = 0 WHERE wallet IS NULL;
+  UPDATE public.profiles SET handle = '' WHERE handle IS NULL;
+
+  ALTER TABLE public.profiles ALTER COLUMN email SET NOT NULL;
+  ALTER TABLE public.profiles ALTER COLUMN wallet SET DEFAULT 0;
+  ALTER TABLE public.profiles ALTER COLUMN wallet SET NOT NULL;
+  ALTER TABLE public.profiles ALTER COLUMN handle SET DEFAULT '';
+  ALTER TABLE public.profiles ALTER COLUMN handle SET NOT NULL;
+
+  ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
+  ALTER TABLE public.profiles
+    ADD CONSTRAINT profiles_role_check CHECK (role IN ('creator', 'clipper', 'admin'));
+  ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_wallet_check;
+  ALTER TABLE public.profiles
+    ADD CONSTRAINT profiles_wallet_check CHECK (wallet >= 0);
+END;
+$profile_compatibility$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_email_unique_idx ON public.profiles (email);
+
+CREATE TABLE IF NOT EXISTS public.campaigns (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   creator_id uuid NOT NULL REFERENCES public.profiles (id) ON DELETE CASCADE,
   title text NOT NULL CHECK (char_length(title) BETWEEN 3 AND 120),
@@ -24,7 +79,7 @@ CREATE TABLE public.campaigns (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE public.submissions (
+CREATE TABLE IF NOT EXISTS public.submissions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   campaign_id uuid NOT NULL REFERENCES public.campaigns (id) ON DELETE CASCADE,
   clipper_id uuid NOT NULL REFERENCES public.profiles (id) ON DELETE CASCADE,
@@ -39,7 +94,7 @@ CREATE TABLE public.submissions (
   reviewed_at timestamptz
 );
 
-CREATE TABLE public.transactions (
+CREATE TABLE IF NOT EXISTS public.transactions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.profiles (id) ON DELETE CASCADE,
   type text NOT NULL CHECK (type IN ('deposit', 'escrow', 'earning', 'withdraw', 'refund')),
@@ -49,12 +104,12 @@ CREATE TABLE public.transactions (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX campaigns_creator_created_idx ON public.campaigns (creator_id, created_at DESC);
-CREATE INDEX campaigns_status_created_idx ON public.campaigns (status, created_at DESC);
-CREATE INDEX submissions_campaign_created_idx ON public.submissions (campaign_id, created_at DESC);
-CREATE INDEX submissions_clipper_created_idx ON public.submissions (clipper_id, created_at DESC);
-CREATE INDEX transactions_user_created_idx ON public.transactions (user_id, created_at DESC);
-CREATE INDEX transactions_pending_payouts_idx ON public.transactions (created_at)
+CREATE INDEX IF NOT EXISTS campaigns_creator_created_idx ON public.campaigns (creator_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS campaigns_status_created_idx ON public.campaigns (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS submissions_campaign_created_idx ON public.submissions (campaign_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS submissions_clipper_created_idx ON public.submissions (clipper_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON public.transactions (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS transactions_pending_payouts_idx ON public.transactions (created_at)
   WHERE type = 'withdraw' AND status = 'request';
 
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
@@ -66,6 +121,8 @@ REVOKE ALL ON TABLE public.profiles, public.campaigns, public.submissions, publi
   FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.profiles TO authenticated;
 
+DROP POLICY IF EXISTS "Users can read their own profile" ON public.profiles;
+DROP POLICY IF EXISTS profiles_read_self ON public.profiles;
 CREATE POLICY profiles_read_self ON public.profiles
   FOR SELECT TO authenticated
   USING ((SELECT auth.uid()) = id);
@@ -125,6 +182,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_auth_user();
@@ -140,6 +198,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS set_profiles_updated_at ON public.profiles;
 CREATE TRIGGER set_profiles_updated_at
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.set_profile_updated_at();
@@ -158,6 +217,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS on_auth_user_email_updated ON auth.users;
 CREATE TRIGGER on_auth_user_email_updated
   AFTER UPDATE OF email ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.sync_auth_user_email();
@@ -260,7 +320,7 @@ DECLARE
   current_submission public.submissions%ROWTYPE;
   campaign_creator_id uuid;
 BEGIN
-  SELECT s, c.creator_id INTO current_submission, campaign_creator_id
+  SELECT s.* INTO current_submission
   FROM public.submissions s
   JOIN public.campaigns c ON c.id = s.campaign_id
   WHERE s.id = p_submission_id
@@ -268,6 +328,9 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'SUBMISSION_NOT_FOUND';
   END IF;
+  SELECT c.creator_id INTO campaign_creator_id
+  FROM public.campaigns c
+  WHERE c.id = current_submission.campaign_id;
   IF campaign_creator_id <> p_creator_id THEN
     RAISE EXCEPTION 'SUBMISSION_FORBIDDEN';
   END IF;
